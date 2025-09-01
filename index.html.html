@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>신규 직원을 위한 OJT 챗봇</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+        }
+        /* 답변 텍스트의 줄바꿈을 올바르게 표시하기 위한 스타일 */
+        .whitespace-pre-wrap {
+            white-space: pre-wrap;
+        }
+        /* 스크롤바 디자인 */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 10px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #888;
+            border-radius: 10px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #555;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen">
+
+    <div id="chatbot-container" class="w-full max-w-lg mx-auto bg-white rounded-2xl shadow-2xl flex flex-col h-[90vh] max-h-[700px]">
+        <!-- 헤더 -->
+        <header class="bg-blue-600 text-white p-4 flex items-center justify-between rounded-t-2xl shadow-md">
+            <button id="back-button" class="hidden text-white hover:bg-blue-700 rounded-full p-2 focus:outline-none">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+                </svg>
+            </button>
+            <h1 id="header-title" class="text-xl font-bold text-center w-full">OJT 챗봇</h1>
+            <div class="w-10"></div> <!-- 뒤로가기 버튼과 대칭을 맞추기 위한 빈 공간 -->
+        </header>
+
+        <!-- 콘텐츠 영역 -->
+        <main id="content-area" class="flex-grow p-6 overflow-y-auto custom-scrollbar">
+            <!-- 로딩 및 오류 메시지 -->
+            <div id="message-container" class="text-center text-gray-500">
+                <p>데이터를 불러오는 중입니다...</p>
+            </div>
+            
+            <!-- 1. 카테고리 선택 화면 -->
+            <div id="category-screen" class="hidden">
+                <h2 class="text-lg font-semibold mb-4 text-gray-700">무엇이 궁금하신가요?</h2>
+                <div id="category-buttons" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <!-- 카테고리 버튼이 동적으로 생성될 영역 -->
+                </div>
+            </div>
+
+            <!-- 2. 질문 목록 화면 -->
+            <div id="question-screen" class="hidden">
+                <h2 id="question-list-title" class="text-lg font-semibold mb-4 text-gray-700">질문을 선택해주세요.</h2>
+                <div id="question-buttons" class="space-y-3">
+                    <!-- 질문 버튼이 동적으로 생성될 영역 -->
+                </div>
+            </div>
+
+            <!-- 3. 채팅 화면 -->
+            <div id="chat-screen" class="hidden">
+                <div id="chat-messages" class="space-y-4">
+                    <!-- 채팅 메시지가 동적으로 생성될 영역 -->
+                </div>
+                <div id="chat-navigation" class="mt-6 flex flex-col sm:flex-row gap-3">
+                    <!-- 채팅 후 네비게이션 버튼이 동적으로 생성될 영역 -->
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // =================================================================
+        // 설정: 아래에 공개된 구글 시트의 ID를 입력해주세요.
+        // 예시: '1AbCdEfGhIjKlMnOpQrStUvWxYz_1234567890abcdef'
+        // =================================================================
+        const GOOGLE_SHEET_ID = '1pmr3dCJAADR0bfxghdebIpNdNoQOjYrSNQomiHFI7A0'; // <-- 여기에 실제 구글 시트 ID를 입력하세요.
+
+        const AppState = {
+            CATEGORIES: 'categories',
+            QUESTIONS: 'questions',
+            CHAT: 'chat'
+        };
+
+        let qaData = [];
+        let uniqueCategories = [];
+        let currentState = '';
+        let currentCategory = '';
+        
+        // DOM 요소 가져오기
+        const backButton = document.getElementById('back-button');
+        const headerTitle = document.getElementById('header-title');
+        const contentArea = document.getElementById('content-area');
+        const messageContainer = document.getElementById('message-container');
+        
+        const categoryScreen = document.getElementById('category-screen');
+        const categoryButtons = document.getElementById('category-buttons');
+        
+        const questionScreen = document.getElementById('question-screen');
+        const questionListTitle = document.getElementById('question-list-title');
+        const questionButtons = document.getElementById('question-buttons');
+        
+        const chatScreen = document.getElementById('chat-screen');
+        const chatMessages = document.getElementById('chat-messages');
+        const chatNavigation = document.getElementById('chat-navigation');
+
+        // 앱 초기화 함수
+        document.addEventListener('DOMContentLoaded', () => {
+            fetchData();
+            backButton.addEventListener('click', handleBack);
+        });
+        
+        /**
+         * 구글 시트에서 CSV 데이터를 비동기적으로 불러옵니다.
+         */
+        async function fetchData() {
+            if (GOOGLE_SHEET_ID === '1Q2p34aB_cDeFgHiJkLmNoQqRsTuVwXyZ0123AbCdEfG' || !GOOGLE_SHEET_ID) {
+                showError('<strong>[설정 필요]</strong><br>JavaScript 코드 상단의<br><code>GOOGLE_SHEET_ID</code>를<br>실제 구글 시트 ID로 변경해주세요.');
+                return;
+            }
+
+            const sheetUrl = `https://docs.google.com/spreadsheets/d/${GOOGLE_SHEET_ID}/export?format=csv`;
+
+            try {
+                const response = await fetch(sheetUrl);
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const csvText = await response.text();
+                parseCSV(csvText);
+                renderCategories();
+            } catch (error) {
+                console.error('Error fetching or parsing sheet data:', error);
+                showError('데이터를 불러오는데 실패했습니다.<br>구글 시트 ID가 정확한지, 그리고 시트가 "웹에 게시" 또는 "링크가 있는 모든 사용자에게 공개"로 설정되어 있는지 확인해주세요.');
+            }
+        }
+
+        /**
+         * CSV 텍스트를 파싱하여 qaData 배열에 저장합니다.
+         * @param {string} text - CSV 형식의 텍스트
+         */
+        function parseCSV(text) {
+            const rows = text.split(/\r\n|\n/).slice(1); // 헤더 행 제외
+            qaData = rows
+                .filter(row => row.trim() !== '') // 비어있는 행을 먼저 필터링
+                .map(row => {
+                    // 따옴표로 묶인 필드 내의 쉼표를 처리하는 정규식
+                    const columnsMatch = row.match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g);
+
+                    // 행에 유효한 데이터가 없는 경우 (예: 빈 행이거나, 열이 부족)
+                    if (!columnsMatch) {
+                        return null;
+                    }
+                
+                    const columns = columnsMatch.map(field => field.trim().replace(/^"|"$/g, '').replace(/""/g, '"'));
+                    
+                    return {
+                        category: columns[0] || '',
+                        question: columns[1] || '',
+                        answer: columns[2] || ''
+                    };
+                })
+                .filter(item => item && item.category && item.question && item.answer); // null이거나 필수 필드가 없는 항목 최종 제거
+
+            uniqueCategories = [...new Set(qaData.map(item => item.category))];
+        }
+
+        /**
+         * 오류 메시지를 화면에 표시합니다.
+         * @param {string} message - 표시할 HTML 형식의 메시지
+         */
+        function showError(message) {
+            messageContainer.innerHTML = `<div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-md" role="alert"><p>${message}</p></div>`;
+        }
+
+        /**
+         * UI 상태를 업데이트하고 화면을 전환합니다.
+         * @param {string} state - 전환할 상태 (AppState)
+         */
+        function updateUI(state) {
+            currentState = state;
+            
+            // 모든 화면 숨기기
+            [categoryScreen, questionScreen, chatScreen, messageContainer].forEach(el => el.classList.add('hidden'));
+            
+            // 상태에 따라 화면 표시 및 헤더 업데이트
+            switch (state) {
+                case AppState.CATEGORIES:
+                    categoryScreen.classList.remove('hidden');
+                    backButton.classList.add('hidden');
+                    headerTitle.textContent = 'OJT 챗봇';
+                    break;
+                case AppState.QUESTIONS:
+                    questionScreen.classList.remove('hidden');
+                    backButton.classList.remove('hidden');
+                    headerTitle.textContent = currentCategory;
+                    break;
+                case AppState.CHAT:
+                    chatScreen.classList.remove('hidden');
+                    backButton.classList.remove('hidden');
+                    headerTitle.textContent = currentCategory;
+                    break;
+            }
+        }
+
+        /**
+         * 카테고리 선택 화면을 렌더링합니다.
+         */
+        function renderCategories() {
+            categoryButtons.innerHTML = ''; // 기존 버튼 삭제
+            uniqueCategories.forEach(category => {
+                const button = document.createElement('button');
+                button.className = 'flex flex-col items-center justify-center p-6 bg-gray-50 rounded-lg shadow-sm hover:bg-blue-100 hover:shadow-md transition-all duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500';
+                button.innerHTML = `
+                    ${getIconForCategory(category)}
+                    <span class="mt-3 text-center font-semibold text-gray-800">${category}</span>
+                `;
+                button.addEventListener('click', () => {
+                    currentCategory = category;
+                    renderQuestions(category);
+                });
+                categoryButtons.appendChild(button);
+            });
+            updateUI(AppState.CATEGORIES);
+        }
+
+        /**
+         * 선택된 카테고리에 해당하는 질문 목록을 렌더링합니다.
+         * @param {string} category - 선택된 카테고리명
+         */
+        function renderQuestions(category) {
+            questionButtons.innerHTML = '';
+            const filteredQuestions = qaData.filter(item => item.category === category);
+            
+            filteredQuestions.forEach(item => {
+                const button = document.createElement('button');
+                button.textContent = item.question;
+                button.className = 'w-full text-left p-4 bg-white border border-gray-200 rounded-lg hover:bg-gray-100 hover:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors duration-150';
+                button.addEventListener('click', () => {
+                    renderChat(item.question, item.answer);
+                });
+                questionButtons.appendChild(button);
+            });
+            
+            questionListTitle.textContent = `${category} 관련 질문`;
+            updateUI(AppState.QUESTIONS);
+            contentArea.scrollTop = 0; // 화면 전환 시 스크롤을 맨 위로 이동
+        }
+
+        /**
+         * 선택된 질문과 답변으로 채팅 화면을 렌더링합니다.
+         * @param {string} question - 사용자가 선택한 질문
+         * @param {string} answer - 챗봇의 답변
+         */
+        function renderChat(question, answer) {
+            chatMessages.innerHTML = `
+                <!-- 사용자 질문 -->
+                <div class="flex justify-end">
+                    <div class="bg-blue-500 text-white p-3 rounded-l-lg rounded-br-lg max-w-xs sm:max-w-md">
+                        <p>${question}</p>
+                    </div>
+                </div>
+                <!-- 챗봇 답변 -->
+                <div class="flex justify-start">
+                    <div class="bg-gray-200 text-gray-800 p-3 rounded-r-lg rounded-bl-lg max-w-xs sm:max-w-md">
+                        <p class="whitespace-pre-wrap">${linkify(answer)}</p>
+                    </div>
+                </div>
+            `;
+            
+            // 채팅 후 네비게이션 버튼 생성
+            chatNavigation.innerHTML = '';
+            
+            const otherQuestionsButton = document.createElement('button');
+            otherQuestionsButton.textContent = '다른 질문 보기';
+            otherQuestionsButton.className = 'w-full px-4 py-2 bg-blue-500 text-white font-semibold rounded-lg hover:bg-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-colors duration-200';
+            otherQuestionsButton.addEventListener('click', () => renderQuestions(currentCategory));
+            
+            const backToStartButton = document.createElement('button');
+            backToStartButton.textContent = '처음으로';
+            backToStartButton.className = 'w-full px-4 py-2 bg-gray-200 text-gray-800 font-semibold rounded-lg hover:bg-gray-300 focus:outline-none focus:ring-2 focus:ring-gray-400 focus:ring-opacity-50 transition-colors duration-200';
+            backToStartButton.addEventListener('click', renderCategories);
+
+            chatNavigation.appendChild(otherQuestionsButton);
+            chatNavigation.appendChild(backToStartButton);
+            
+            updateUI(AppState.CHAT);
+            contentArea.scrollTop = 0; // 화면 전환 시 스크롤을 맨 위로 이동
+        }
+        
+        /**
+         * 뒤로가기 버튼 클릭을 처리합니다.
+         */
+        function handleBack() {
+            if (currentState === AppState.QUESTIONS) {
+                renderCategories();
+            } else if (currentState === AppState.CHAT) {
+                renderQuestions(currentCategory);
+            }
+        }
+        
+        /**
+         * 텍스트 내의 URL을 <a> 태그로 변환합니다.
+         * @param {string} text - 변환할 텍스트
+         * @returns {string} - 변환된 HTML 문자열
+         */
+        function linkify(text) {
+            const urlRegex = /(https?:\/\/[^\s]+)/g;
+            return text.replace(urlRegex, url => `<a href="${url}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline break-all">${url}</a>`);
+        }
+        
+        /**
+         * 카테고리명에 따라 적절한 SVG 아이콘을 반환합니다.
+         * @param {string} category - 카테고리명
+         * @returns {string} - SVG 아이콘 HTML 문자열
+         */
+        function getIconForCategory(category) {
+            let iconSvg = '';
+            // 카테고리 이름에 특정 키워드가 포함되어 있는지 확인하여 아이콘을 매칭합니다.
+            if (category.includes('스크립트') || category.includes('상담')) {
+                iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></svg>`;
+            } else if (category.includes('시스템') || category.includes('프로그램')) {
+                iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>`;
+            } else if (category.includes('규정') || category.includes('정책')) {
+                iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 text-yellow-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>`;
+            } else { // 기본 아이콘
+                iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 text-purple-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>`;
+            }
+            return iconSvg;
+        }
+
+    </script>
+</body>
+</html>
